@@ -1,4 +1,6 @@
 """Settings window: resizable with a minimum size, and text follows the width."""
+import gc
+
 import pytest
 
 ctk = pytest.importorskip("customtkinter")
@@ -33,6 +35,12 @@ def window(request, root, tmp_path, monkeypatch):
     yield win
     win._win.destroy()
     ctk.set_widget_scaling(1.0)
+    # Reclaim widget cycles here, on the Tk thread. Left for later, a
+    # background thread's GC runs the Tk finalizers, blocks on the Tcl
+    # lock and wedges the interpreter-wide collector (gc.collect() then
+    # returns 0), so unrelated tests see MagicMock cycles never freed.
+    del win
+    gc.collect()
 
 
 def test_window_is_resizable_with_a_minimum(window):
