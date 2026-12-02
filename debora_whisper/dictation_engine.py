@@ -240,10 +240,24 @@ def get_models_for_language(lang: str) -> dict:
             if v["languages"] == "all" or lang in v["languages"]}
 
 
-def is_model_downloaded(model_key: str) -> bool:
-    """Check if model files exist locally."""
+def is_model_downloaded(model_key: str, device: str | None = None) -> bool:
+    """Check if model files exist locally for the device it will run on.
+
+    Whisper on CUDA runs through faster-whisper, whose weights live in the HF
+    cache, so the OpenVINO export folder is irrelevant there. Never downloads
+    and never loads CUDA/ctranslate2 DLLs."""
     info = MODEL_REGISTRY[model_key]
+    if device == "CUDA" and info["backend"] == "whisper":
+        return faster_whisper_snapshot_complete(model_key)
     return model_files_complete(MODEL_DIR / info["local_dir"])
+
+
+def faster_whisper_snapshot_complete(model_size: str) -> bool:
+    """True when the faster-whisper snapshot for model_size is in the HF cache."""
+    from debora_whisper.device_inventory import _faster_whisper_repo, _local_snapshot
+    snapshot = _local_snapshot(_faster_whisper_repo(model_size) or model_size)
+    return bool(snapshot) and all((snapshot / name).is_file()
+                                  for name in ("model.bin", "config.json", "tokenizer.json"))
 
 
 def model_files_complete(path: Path) -> bool:
@@ -577,7 +591,8 @@ def has_nvidia_gpu(return_name: bool = False):
     If return_name is True, returns the GPU name string or None if not found."""
     try:
         from debora_whisper.device_queries import nvidia_output
-        output = nvidia_output("name" if return_name else None)
+        # A hung driver must not freeze the UI thread: timeout means "no GPU".
+        output = nvidia_output("name" if return_name else None, timeout=5)
         return output if return_name else output is not None
     except Exception:
         return None if return_name else False
@@ -646,6 +661,26 @@ def select_device(config: dict, available: set, exclude=()) -> str | None:
                 and device_supports_model(device, config["model_size"])):
             return device
     return None
+
+
+def cuda_likely_available(config: dict) -> bool:
+    """Cheap CUDA check for UI badges: no DLL loads, no OpenVINO."""
+    import importlib.util
+    if config.get("device") == "CUDA":
+        return True
+    return importlib.util.find_spec("faster_whisper") is not None and has_nvidia_gpu()
+
+
+def badge_device(config: dict, model_key: str, cuda_available: bool):
+    """Device a model would load on, mirroring select_device's priority order
+    without querying OpenVINO: the saved device stands in for NPU/GPU/CPU."""
+    saved = config.get("device")
+    for device in config.get("device_priority", ()):
+        if device == saved:
+            return saved
+        if device == "CUDA" and cuda_available and device_supports_model(device, model_key):
+            return "CUDA"
+    return saved
 
 
 def apply_device_priority(config: dict):

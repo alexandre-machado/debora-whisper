@@ -829,7 +829,17 @@ class SettingsWindow:
         """Build/rebuild the model radio button list based on selected language."""
         from debora_whisper.dictation_engine import (
             get_models_for_language, is_model_downloaded,
+            cuda_likely_available, badge_device,
         )
+
+        # The device is chosen per model (Parakeet never runs on CUDA), so the
+        # badge must look where that model would actually load. No CUDA or
+        # OpenVINO imports on the UI thread; nvidia-smi runs once per window.
+        if not hasattr(self, "_cuda_available"):
+            try:
+                self._cuda_available = cuda_likely_available(self._config)
+            except Exception:
+                self._cuda_available = False
 
         for child in self._model_rows_frame.winfo_children():
             child.destroy()
@@ -864,7 +874,12 @@ class SettingsWindow:
             )
             radio.pack(side="left")
 
-            downloaded = is_model_downloaded(key)
+            card_device = self._config.get("device")
+            try:
+                card_device = badge_device(self._config, key, self._cuda_available) or card_device
+            except Exception:
+                pass
+            downloaded = is_model_downloaded(key, card_device)
             badge_text = "Downloaded" if downloaded else "Not downloaded"
             badge_color = _BADGE_OK if downloaded else _BADGE_DL
             ctk.CTkLabel(

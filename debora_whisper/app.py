@@ -90,7 +90,7 @@ class GUIApp:
         """Start the application."""
         self._version_checker.start()
         # Check if model exists on disk — show onboarding if not
-        needs_setup = not is_model_downloaded(self._config["model_size"])
+        needs_setup = not is_model_downloaded(self._config["model_size"], self._config["device"])
 
         if needs_setup:
             def _on_onboarding_done():
@@ -554,7 +554,8 @@ class GUIApp:
             self._settings_set_apply(False)
 
             # If model needs download, show onboarding first
-            if model_changed and not is_model_downloaded(self._config["model_size"]):
+            if model_changed and not is_model_downloaded(
+                    self._config["model_size"], self._config["device"]):
                 self._settings_status("Downloading model...", "#FF9F0A")
                 def _on_download_done():
                     self._settings_status("Loading model...", "#FF9F0A")
