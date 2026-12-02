@@ -95,6 +95,12 @@ _HOTKEY_HINT = "Hold it to talk. A quick tap starts or stops listening."
 
 # Close to square, opened in the middle of the screen.
 _WIN_W, _WIN_H = 660, 700
+# Smallest size at which every control stays visible (pages scroll below it).
+_MIN_W, _MIN_H = 520, 480
+# Width taken by window, tab and page padding plus the scrollbar: text wraps
+# to the window width minus this.
+_PAGE_MARGIN, _BOTTOM_MARGIN, _TAB_MARGIN = 100, 40, 60
+_REFLOW_MS = 80
 
 # tts_voice null: Chatterbox's own voice.
 _DEFAULT_VOICE = "Chatterbox default"
@@ -327,7 +333,14 @@ class SettingsWindow:
         self._win = ctk.CTkToplevel(self._root)
         self._win.title("Débora Whisper — Settings")
         self._win.geometry(self._centered_geometry(_WIN_W, _WIN_H))
-        self._win.resizable(False, False)
+        self._win.resizable(True, True)
+        self._win.minsize(min(_MIN_W, self._win.winfo_screenwidth() - 40),
+                          min(_MIN_H, self._win.winfo_screenheight() - 80))
+        self._wrap_labels = []
+        self._reflow_job = None
+        # add="+": CTkToplevel binds its own <Configure> (DPI / size tracking).
+        self._win.bind("<Configure>", self._on_win_configure, add="+")
+        self._win.bind("<Destroy>", self._on_win_destroy, add="+")
         self._win.configure(fg_color=_CONTENT_BG)
 
         self._win.update_idletasks()
@@ -390,6 +403,8 @@ class SettingsWindow:
             bottom, text=self._version_text, font=ctk.CTkFont(size=11),
             text_color=_DESC_TEXT, fg_color="transparent", wraplength=620,
         )
+        self._version_label._reflow_margin = _BOTTOM_MARGIN
+        self._wrap_labels.append(self._version_label)
         self._version_label.pack(padx=20, pady=(4, 0), anchor="w")
 
         self._status_label = ctk.CTkLabel(
@@ -424,10 +439,10 @@ class SettingsWindow:
         )
         # Full-width tab bar with room to click.
         tabs._segmented_button.configure(
-            height=36, width=_WIN_W - 60, font=ctk.CTkFont(size=13, weight="bold"))
+            height=36, width=_WIN_W - _TAB_MARGIN, font=ctk.CTkFont(size=13, weight="bold"))
         tabs.pack(fill="both", expand=True, padx=12, pady=(8, 0))
         self._tabs = tabs
-        tab_names = ("Dictation", "Voice chat", "Claude Code")
+        tab_names = ("Dictation", "Model", "Voice chat", "Claude Code")
         pages = []
         for name in tab_names:
             tabs.add(name)
@@ -438,7 +453,9 @@ class SettingsWindow:
             )
             page.pack(fill="both", expand=True)
             pages.append(page)
-        dictation, voice_chat, claude = pages
+        dictation, model, voice_chat, claude = pages
+        # CTkTabview centres the bar at its natural width; let it span the window.
+        tabs._segmented_button.grid_configure(sticky="nsew")
         self._bind_tab_keys(tab_names)
 
         def heading(parent, text, first=False):
@@ -453,11 +470,17 @@ class SettingsWindow:
                 font=ctk.CTkFont(size=13, weight="bold"), text_color=_SECTION_TEXT,
             ).pack(padx=8, pady=(12, 0), anchor="w")
 
+        def wrapping(lbl):
+            """Register a label whose wraplength follows the window width."""
+            lbl._reflow_margin = _PAGE_MARGIN
+            self._wrap_labels.append(lbl)
+            return lbl
+
         def hint(parent, text):
-            ctk.CTkLabel(
+            wrapping(ctk.CTkLabel(
                 parent, text=text, font=ctk.CTkFont(size=11), text_color=_DESC_TEXT,
                 fg_color="transparent", justify="left", wraplength=560,
-            ).pack(padx=8, pady=(3, 0), anchor="w")
+            )).pack(padx=8, pady=(3, 0), anchor="w")
 
         field = {"padx": 8, "pady": (4, 0), "fill": "x"}
 
@@ -471,9 +494,8 @@ class SettingsWindow:
             ctk.CTkCheckBox(parent, text=text, variable=var, **chk_opts
                             ).pack(padx=8, pady=(8, 0), anchor="w")
 
-        # ===== Dictation: Speech =====
-        heading(dictation, "Speech", first=True)
-        label(dictation, "Language")
+        # ===== Model: language, then the model cards =====
+        heading(model, "Language", first=True)
 
         from debora_whisper.dictation_engine import LANGUAGES
         self._lang_codes = list(LANGUAGES.keys())
@@ -483,21 +505,21 @@ class SettingsWindow:
 
         self._lang_var = ctk.StringVar(value=current_display)
         self._lang_dropdown = ctk.CTkOptionMenu(
-            dictation, values=lang_display, variable=self._lang_var,
+            model, values=lang_display, variable=self._lang_var,
             command=self._on_language_change, **dd_opts,
         )
         self._lang_dropdown.pack(**field)
 
-        label(dictation, "Model")
-        hint(dictation, "The tag shows where it runs. Débora switches to another "
-                        "device if that one is unavailable.")
-        self._model_rows_frame = ctk.CTkFrame(dictation, fg_color="transparent")
+        heading(model, "Speech model")
+        hint(model, "The tag shows where it runs. Débora switches to another "
+                    "device if that one is unavailable.")
+        self._model_rows_frame = ctk.CTkFrame(model, fg_color="transparent")
         self._model_rows_frame.pack(padx=8, pady=(4, 0), fill="x")
         self._build_model_list()
         self._model_radio_var.trace_add("write", self._refresh_model_cards)
 
-        # ===== Dictation: Input and feedback =====
-        heading(dictation, "Input and feedback")
+        # ===== Dictation: Input, then Feedback =====
+        heading(dictation, "Input", first=True)
         label(dictation, "Dictation hotkey")
         hotkey_row = ctk.CTkFrame(dictation, fg_color="transparent")
         hotkey_row.pack(padx=8, pady=(4, 0), fill="x")
@@ -519,9 +541,9 @@ class SettingsWindow:
             fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT,
             text_color_disabled=_DESC_TEXT,
         ).pack(side="left", padx=(6, 0))
-        self._hotkey_hint = ctk.CTkLabel(
+        self._hotkey_hint = wrapping(ctk.CTkLabel(
             dictation, text=_HOTKEY_HINT, font=ctk.CTkFont(size=11),
-            text_color=_DESC_TEXT, fg_color="transparent", justify="left", wraplength=560)
+            text_color=_DESC_TEXT, fg_color="transparent", justify="left", wraplength=560))
         self._hotkey_hint.pack(padx=8, pady=(3, 0), anchor="w")
 
         label(dictation, "Microphone")
@@ -539,6 +561,7 @@ class SettingsWindow:
         )
         self._mic_dropdown.pack(**field)
 
+        heading(dictation, "Feedback")
         self._beep_var = ctk.BooleanVar(value=self._config.get("beep_on_start", True))
         checkbox(dictation, "Play a sound when listening starts and stops", self._beep_var)
         self._inline_drafts_var = ctk.BooleanVar(value=self._config.get("inline_drafts", False))
@@ -593,16 +616,17 @@ class SettingsWindow:
         voice_names = self._voice_choices()
         self._voice_var = ctk.StringVar(
             value=self._config.get("tts_voice") or _DEFAULT_VOICE)
+        # Button first, right-packed, so the dropdown is what shrinks.
+        ctk.CTkButton(
+            voice_row, text="Open voices folder", command=self._open_voices_folder, width=130,
+            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER,
+            text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT, border_color=_CARD_BORDER, border_width=1,
+        ).pack(side="right", padx=(8, 0))
         self._voice_dropdown = ctk.CTkOptionMenu(
             voice_row, values=voice_names, variable=self._voice_var, **dd_opts,
         )
         self._voice_dropdown.pack(side="left", fill="x", expand=True)
         self._on_tts_engine_change(self._tts_engine_var.get())
-        ctk.CTkButton(
-            voice_row, text="Open voices folder", command=self._open_voices_folder, width=130,
-            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER,
-            text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT, border_color=_CARD_BORDER, border_width=1,
-        ).pack(side="left", padx=(8, 0))
         hint(voice_chat, "To add a voice, save a ~10 s recording of one speaker as "
                      "<name>.wav in the voices folder.")
 
@@ -612,10 +636,10 @@ class SettingsWindow:
         checkbox(claude, "Press Enter after typing, to send the prompt", self._enter_var)
 
         heading(claude, "Voice chat with Claude")
-        self._claude_note = ctk.CTkLabel(
+        self._claude_note = wrapping(ctk.CTkLabel(
             claude, text="", font=ctk.CTkFont(size=12), text_color=_DESC_TEXT,
             fg_color="transparent", justify="left", wraplength=560,
-        )
+        ))
         self._claude_note.pack(padx=8, pady=(4, 0), anchor="w")
 
         label(claude, "Working folder")
@@ -624,20 +648,21 @@ class SettingsWindow:
         self._harness_cwd = self._config.get("harness_cwd")
         self._harness_folder_var = ctk.StringVar(
             value=str(Path(self._harness_cwd).expanduser()) if self._harness_cwd else str(Path.home()))
-        ctk.CTkEntry(
-            folder_row, textvariable=self._harness_folder_var, state="readonly",
-            fg_color=_INPUT_BG, border_color=_INPUT_BORDER, text_color=_DESC_TEXT,
-        ).pack(side="left", fill="x", expand=True)
-        self._browse_btn = ctk.CTkButton(
-            folder_row, text="Browse…", command=self._browse_harness_folder, width=75,
-            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
-        )
-        self._browse_btn.pack(side="left", padx=(6, 0))
+        # Buttons are packed first (right to left) so the entry is what shrinks.
         self._home_btn = ctk.CTkButton(
             folder_row, text="Use home", command=self._use_harness_home, width=75,
             fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
         )
-        self._home_btn.pack(side="left", padx=(6, 0))
+        self._home_btn.pack(side="right", padx=(6, 0))
+        self._browse_btn = ctk.CTkButton(
+            folder_row, text="Browse…", command=self._browse_harness_folder, width=75,
+            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
+        )
+        self._browse_btn.pack(side="right", padx=(6, 0))
+        ctk.CTkEntry(
+            folder_row, textvariable=self._harness_folder_var, state="readonly",
+            fg_color=_INPUT_BG, border_color=_INPUT_BORDER, text_color=_DESC_TEXT,
+        ).pack(side="left", fill="x", expand=True)
 
         hint(claude, "Claude Code runs in this folder. Default: your home folder.")
 
@@ -670,24 +695,57 @@ class SettingsWindow:
         _make_wide_dropdown(self._backend_dropdown, list(backends.values()),
                             self._on_backend_change)
 
+    def _on_win_configure(self, event):
+        """Window resized: reflow text once the drag settles, not per pixel."""
+        if event.widget is not self._win:
+            return
+        if self._reflow_job is not None:
+            self._win.after_cancel(self._reflow_job)
+        self._reflow_job = self._win.after(_REFLOW_MS, self._reflow)
+
+    def _on_win_destroy(self, event):
+        if event.widget is self._win and self._reflow_job is not None:
+            try:
+                self._win.after_cancel(self._reflow_job)
+            except Exception:
+                pass
+            self._reflow_job = None
+
+    def _reflow(self):
+        self._reflow_job = None
+        if not self.is_open:
+            return
+        # winfo_width is physical px; CTk scales wraplength/width again.
+        scale = ctk.ScalingTracker.get_widget_scaling(self._win) or 1
+        width = self._win.winfo_width() / scale
+        for lbl in self._wrap_labels:
+            lbl.configure(wraplength=max(160, width - lbl._reflow_margin))
+        self._tabs._segmented_button.configure(width=max(200, width - _TAB_MARGIN))
+
     def _reapply_window_icon(self):
         if self.is_open:
             self._win.iconphoto(False, self._icon_photo)
 
     def _bind_tab_keys(self, names):
-        """Ctrl+1..3 jump to a tab; Ctrl+Tab / Ctrl+Shift+Tab cycle."""
+        """Ctrl+1..4 jump to a tab; Ctrl+Tab / Ctrl+Shift+Tab cycle."""
         def go(i):
             self._tabs.set(names[i % len(names)])
             return "break"
 
-        def step(delta):
-            return go(names.index(self._tabs.get()) + delta)
+        def cycle(event):
+            # Direction comes from the Shift state bit, so it is right whichever
+            # binding Tk dispatches (Control-Tab vs Control-Shift-Tab).
+            back = bool(getattr(event, "state", 0) & 0x0001)
+            return go(names.index(self._tabs.get()) + (-1 if back else 1))
 
         for i in range(len(names)):
             self._win.bind(f"<Control-Key-{i + 1}>", lambda e, i=i: go(i))
-        self._win.bind("<Control-Tab>", lambda e: step(1))
-        self._win.bind("<Control-Shift-Tab>", lambda e: step(-1))
-        self._win.bind("<Control-ISO_Left_Tab>", lambda e: step(-1))
+        self._win.bind("<Control-Tab>", cycle)
+        self._win.bind("<Control-Shift-Tab>", cycle)
+        try:  # X11 keysym; Tk on Windows (Python 3.10) rejects it
+            self._win.bind("<Control-ISO_Left_Tab>", cycle)
+        except tk.TclError:
+            pass
 
     def _toggle_hotkey_recording(self):
         if self._recording_hotkey:
