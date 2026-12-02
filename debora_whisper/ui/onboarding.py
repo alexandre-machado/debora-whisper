@@ -103,7 +103,9 @@ class OnboardingWindow:
         device = self._config["device"]
         if model_path is None:
             log(f"Onboarding: no OpenVINO model to warm up on {device}; skipping.")
-            self._update_ui(phase="Setup complete!", detail="You're ready to dictate.", progress=1.0)
+            detail = ("The model downloads the first time it loads."
+                      if device == "CUDA" else "You're ready to dictate.")
+            self._update_ui(phase="Setup complete!", detail=detail, progress=1.0)
             self._root.after(1000, self._finish)
             return
         self._update_ui(phase=f"Compiling for {device}...",

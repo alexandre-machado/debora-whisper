@@ -29,7 +29,7 @@ def hf_cache(tmp_path, monkeypatch):
 
 def test_cuda_snapshot_present_is_downloaded(hf_cache):
     assert de.is_model_downloaded("turbo", "CUDA") is True
-    # Without a device the OpenVINO folder decides (absent here).
+    # On NPU the OpenVINO folder decides (absent here).
     assert de.is_model_downloaded("turbo", "NPU") is False
 
 
@@ -75,6 +75,8 @@ def test_onboarding_cuda_skips_openvino_warmup(monkeypatch):
     phases = [c.kwargs.get("phase") for c in win._update_ui.call_args_list]
     assert not any(p and "Compiling" in p for p in phases)
     assert "Setup complete!" in phases
+    details = [c.kwargs.get("detail") for c in win._update_ui.call_args_list]
+    assert any(d and "first time it loads" in d for d in details)
 
 
 def test_onboarding_npu_still_compiles(monkeypatch, tmp_path):
@@ -89,3 +91,68 @@ def test_onboarding_npu_still_compiles(monkeypatch, tmp_path):
     assert create.call_args.args[0] == tmp_path
     phases = [c.kwargs.get("phase") for c in win._update_ui.call_args_list]
     assert "Compiling for NPU..." in phases
+
+
+def test_real_alias_lookup_reads_installed_utils(tmp_path, monkeypatch):
+    (tmp_path / "faster_whisper").mkdir()
+    (tmp_path / "faster_whisper" / "utils.py").write_text(
+        '_MODELS = {"turbo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",'
+        ' "tiny": "Systran/faster-whisper-tiny"}\n', encoding="utf-8")
+    dist = MagicMock()
+    dist.locate_file = lambda rel: tmp_path / rel
+    monkeypatch.setattr("importlib.metadata.distribution", lambda name: dist)
+    assert inv._faster_whisper_repo("turbo") == REPO
+    assert inv._faster_whisper_repo("tiny") == "Systran/faster-whisper-tiny"
+    assert inv._faster_whisper_repo("nope") is None
+
+
+def _gui(monkeypatch, device, downloaded):
+    from debora_whisper import app as appmod
+    calls = []
+
+    def fake(key, dev=None):
+        calls.append((key, dev))
+        return dev == "CUDA" and downloaded
+
+    onboarding = MagicMock()
+    monkeypatch.setattr(appmod, "is_model_downloaded", fake)
+    monkeypatch.setattr(appmod, "OnboardingWindow", onboarding)
+    gui = appmod.GUIApp.__new__(appmod.GUIApp)
+    gui._config = {"model_size": "turbo", "device": device}
+    gui._version_checker = MagicMock()
+    gui._root = MagicMock()
+    gui._tray = MagicMock()
+    gui._start_engine = MagicMock()
+    gui._mainloop = MagicMock()
+    return gui, calls, onboarding
+
+
+@pytest.mark.parametrize("downloaded", [True, False])
+def test_startup_onboarding_follows_cuda_snapshot(monkeypatch, downloaded):
+    gui, calls, onboarding = _gui(monkeypatch, "CUDA", downloaded)
+    gui.run()
+    assert calls == [("turbo", "CUDA")]
+    assert onboarding.called is (not downloaded)
+    assert gui._start_engine.called is downloaded
+
+
+def test_model_badge_uses_each_models_own_device(monkeypatch):
+    """On a CUDA host whose saved device is NPU (Parakeet), Whisper cards
+    still look for the CUDA snapshot."""
+    from debora_whisper.ui import settings as st
+    seen = {}
+    monkeypatch.setattr(de, "detect_devices", lambda: {"CPU", "NPU", "CUDA"})
+    monkeypatch.setattr(de, "is_model_downloaded",
+                        lambda key, dev=None: seen.setdefault(key, dev) or True)
+    win = st.SettingsWindow.__new__(st.SettingsWindow)
+    win._config = {"device": "NPU", "device_priority": ["CUDA", "NPU", "GPU", "CPU"],
+                   "model_size": "parakeet"}
+    win._model_rows_frame = MagicMock()
+    win._model_rows_frame.winfo_children.return_value = []
+    win._get_selected_lang_code = lambda: "en"
+    win._model_radio_var = MagicMock()
+    win._refresh_model_cards = lambda *a: None
+    monkeypatch.setattr(st, "ctk", MagicMock())
+    win._build_model_list()
+    assert seen["turbo"] == "CUDA"
+    assert seen["parakeet"] == "NPU"
