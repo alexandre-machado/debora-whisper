@@ -114,3 +114,53 @@ def test_folder_and_voice_buttons_not_clipped_at_minimum(window):
         assert btn.winfo_ismapped()
         assert btn.winfo_x() + btn.winfo_width() <= btn.master.winfo_width()
         assert btn.winfo_width() >= btn.winfo_reqwidth()
+
+
+class _FakeTabs:
+    def __init__(self):
+        self.current = "A"
+
+    def get(self):
+        return self.current
+
+    def set(self, name):
+        self.current = name
+
+
+class _FakeWin:
+    def __init__(self, reject):
+        self.reject = reject
+        self.bound = {}
+
+    def bind(self, seq, fn):
+        if seq in self.reject:
+            raise st.tk.TclError(f'bad event type or keysym "{seq}"')
+        self.bound[seq] = fn
+
+
+def test_tab_keys_survive_missing_iso_left_tab_keysym():
+    # Tk on Windows / Python 3.10 has no ISO_Left_Tab keysym.
+    fake = type("W", (), {})()
+    fake._win = _FakeWin(reject={"<Control-ISO_Left_Tab>"})
+    fake._tabs = _FakeTabs()
+    st.SettingsWindow._bind_tab_keys(fake, ["A", "B", "C"])
+    b = fake._win.bound
+    assert "<Control-ISO_Left_Tab>" not in b
+    assert b["<Control-Tab>"](None) == "break"
+    assert fake._tabs.current == "B"
+    assert b["<Control-Shift-Tab>"](None) == "break"
+    assert b["<Control-Shift-Tab>"](None) == "break"
+    assert fake._tabs.current == "C"  # wrapped backwards from A
+
+
+def test_ctrl_shift_tab_steps_back_in_real_window(window):
+    w = window._win
+    window._tabs.set("Model")
+    w.focus_force()
+    w.update()
+    w.event_generate("<Control-Shift-Tab>")
+    w.update()
+    assert window._tabs.get() == "Dictation"
+    w.event_generate("<Control-Tab>")
+    w.update()
+    assert window._tabs.get() == "Model"

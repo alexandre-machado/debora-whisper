@@ -739,7 +739,10 @@ class SettingsWindow:
             self._win.bind(f"<Control-Key-{i + 1}>", lambda e, i=i: go(i))
         self._win.bind("<Control-Tab>", lambda e: step(1))
         self._win.bind("<Control-Shift-Tab>", lambda e: step(-1))
-        self._win.bind("<Control-ISO_Left_Tab>", lambda e: step(-1))
+        try:  # X11 keysym; Tk on Windows (Python 3.10) rejects it
+            self._win.bind("<Control-ISO_Left_Tab>", lambda e: step(-1))
+        except tk.TclError:
+            pass
 
     def _toggle_hotkey_recording(self):
         if self._recording_hotkey:
