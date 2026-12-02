@@ -1992,7 +1992,7 @@ def test_rebuilt_engine_starts_voice_chat_itself():
     old = gui._engine
     with patch.dict(gui._on_settings_apply.__globals__,
                     {"save_config": MagicMock(), "DictationApp": MagicMock(),
-                     "is_model_downloaded": lambda size: True}):
+                     "is_model_downloaded": lambda size, device=None: True}):
         gui._on_settings_apply({**gui._config, "voice_chat": True, "hotkey": "ctrl+alt+v"})
     old.set_voice_chat.assert_not_called()
 

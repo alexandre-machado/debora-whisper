@@ -240,10 +240,24 @@ def get_models_for_language(lang: str) -> dict:
             if v["languages"] == "all" or lang in v["languages"]}
 
 
-def is_model_downloaded(model_key: str) -> bool:
-    """Check if model files exist locally."""
+def is_model_downloaded(model_key: str, device: str | None = None) -> bool:
+    """Check if model files exist locally for the device it will run on.
+
+    Whisper on CUDA runs through faster-whisper, whose weights live in the HF
+    cache, so the OpenVINO export folder is irrelevant there. Never downloads
+    and never loads CUDA/ctranslate2 DLLs."""
     info = MODEL_REGISTRY[model_key]
+    if device == "CUDA" and info["backend"] == "whisper":
+        return faster_whisper_snapshot_complete(model_key)
     return model_files_complete(MODEL_DIR / info["local_dir"])
+
+
+def faster_whisper_snapshot_complete(model_size: str) -> bool:
+    """True when the faster-whisper snapshot for model_size is in the HF cache."""
+    from debora_whisper.device_inventory import _faster_whisper_repo, _local_snapshot
+    snapshot = _local_snapshot(_faster_whisper_repo(model_size) or model_size)
+    return bool(snapshot) and all((snapshot / name).is_file()
+                                  for name in ("model.bin", "config.json", "tokenizer.json"))
 
 
 def model_files_complete(path: Path) -> bool:

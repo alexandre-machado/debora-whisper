@@ -98,10 +98,17 @@ class OnboardingWindow:
             self._update_ui(phase="Download failed!", detail="Check your internet connection and try again.")
             return
 
-        # Phase 2: Compile
-        self._update_ui(phase="Compiling for NPU...", detail="This can take 5-15 minutes on first run.", progress=-1)
+        # Phase 2: Compile. CUDA uses faster-whisper, which has no OpenVINO
+        # export to compile (setup_model returns None); it loads on first use.
+        device = self._config["device"]
+        if model_path is None:
+            log(f"Onboarding: no OpenVINO model to warm up on {device}; skipping.")
+            self._update_ui(phase="Setup complete!", detail="You're ready to dictate.", progress=1.0)
+            self._root.after(1000, self._finish)
+            return
+        self._update_ui(phase=f"Compiling for {device}...",
+                        detail="This can take 5-15 minutes on first run.", progress=-1)
         try:
-            device = self._config["device"]
             model_info = MODEL_REGISTRY[self._config["model_size"]]
             model = create_model(model_path, device=device, backend=model_info["backend"])
             silence = np.zeros(self._config["sample_rate"], dtype=np.float32)

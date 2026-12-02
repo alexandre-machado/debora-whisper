@@ -864,7 +864,7 @@ class SettingsWindow:
             )
             radio.pack(side="left")
 
-            downloaded = is_model_downloaded(key)
+            downloaded = is_model_downloaded(key, self._config.get("device"))
             badge_text = "Downloaded" if downloaded else "Not downloaded"
             badge_color = _BADGE_OK if downloaded else _BADGE_DL
             ctk.CTkLabel(
