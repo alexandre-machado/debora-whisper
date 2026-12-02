@@ -18,8 +18,9 @@ def root():
     r.destroy()
 
 
-@pytest.fixture
-def window(root, tmp_path, monkeypatch):
+@pytest.fixture(params=[1.0, 1.5], ids=["100pct", "150pct"])
+def window(request, root, tmp_path, monkeypatch):
+    ctk.set_widget_scaling(request.param)
     monkeypatch.setenv("DEBORA_WHISPER_NO_MIGRATION", "1")
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
@@ -31,6 +32,7 @@ def window(root, tmp_path, monkeypatch):
     win._win.update()
     yield win
     win._win.destroy()
+    ctk.set_widget_scaling(1.0)
 
 
 def test_window_is_resizable_with_a_minimum(window):
@@ -45,25 +47,70 @@ def test_tabs_keep_every_setting_group(window):
     assert list(window._tabs._tab_dict) == ["Dictation", "Model", "Voice chat", "Claude Code"]
 
 
+def _scale(window):
+    return ctk.ScalingTracker.get_widget_scaling(window._win)
+
+
 def test_wrap_lengths_follow_the_window_width(window, monkeypatch):
     w = window._win
+    k = _scale(window)
     for target in (560, 900):
         # Simulate the resize: window managers apply geometry asynchronously.
         monkeypatch.setattr(w, "winfo_width", lambda t=target: t)
         window._reflow()  # the debounced job, run directly
-        width = target
-        assert window._hotkey_hint.cget("wraplength") == width - st._PAGE_MARGIN
-        assert window._claude_note.cget("wraplength") == width - st._PAGE_MARGIN
-        assert window._version_label.cget("wraplength") == width - st._BOTTOM_MARGIN
-        assert window._tabs._segmented_button.cget("width") == width - st._TAB_MARGIN
+        logical = target / k
+        assert window._hotkey_hint.cget("wraplength") == pytest.approx(logical - st._PAGE_MARGIN, abs=1)
+        assert window._claude_note.cget("wraplength") == pytest.approx(logical - st._PAGE_MARGIN, abs=1)
+        assert window._version_label.cget("wraplength") == pytest.approx(logical - st._BOTTOM_MARGIN, abs=1)
+        assert window._tabs._segmented_button.cget("width") == pytest.approx(logical - st._TAB_MARGIN, abs=1)
+
+
+def test_wrapped_text_fits_in_physical_pixels(window):
+    """At any scaling, the Tk-level wraplength must stay inside the window."""
+    w = window._win
+    w.update()
+    window._reflow()
+    width = w.winfo_width()
+    for lbl in (window._hotkey_hint, window._claude_note, window._version_label):
+        assert int(lbl._label.cget("wraplength")) < width
+
+
+def test_ctk_configure_binding_survives(window):
+    script = window._win.bind("<Configure>")
+    assert "_update_dimensions_event" in script
+    assert "_on_win_configure" in script
 
 
 def test_configure_events_are_debounced(window):
     w = window._win
     w.update()
-    window._reflow_job = None
+    if window._reflow_job is not None:
+        w.after_cancel(window._reflow_job)
+        window._reflow_job = None
+    before = len(w.tk.call("after", "info"))
     for _ in range(5):
         window._on_win_configure(type("E", (), {"widget": w})())
-    assert window._reflow_job is not None  # one pending job, not five
+    assert len(w.tk.call("after", "info")) == before + 1  # one pending job, not five
     w.after_cancel(window._reflow_job)
     window._reflow_job = None
+
+
+def test_destroy_cancels_pending_reflow(window):
+    w = window._win
+    window._on_win_configure(type("E", (), {"widget": w})())
+    job = window._reflow_job
+    assert job is not None
+    window._on_win_destroy(type("E", (), {"widget": w})())
+    assert window._reflow_job is None
+    assert job not in w.tk.call("after", "info")
+
+
+def test_folder_and_voice_buttons_not_clipped_at_minimum(window):
+    w = window._win
+    w.geometry(f"{st._MIN_W}x{st._MIN_H}")
+    window._tabs.set("Claude Code")
+    w.update()
+    for btn in (window._browse_btn, window._home_btn):
+        assert btn.winfo_ismapped()
+        assert btn.winfo_x() + btn.winfo_width() <= btn.master.winfo_width()
+        assert btn.winfo_width() >= btn.winfo_reqwidth()

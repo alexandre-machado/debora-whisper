@@ -338,7 +338,9 @@ class SettingsWindow:
                           min(_MIN_H, self._win.winfo_screenheight() - 80))
         self._wrap_labels = []
         self._reflow_job = None
-        self._win.bind("<Configure>", self._on_win_configure)
+        # add="+": CTkToplevel binds its own <Configure> (DPI / size tracking).
+        self._win.bind("<Configure>", self._on_win_configure, add="+")
+        self._win.bind("<Destroy>", self._on_win_destroy, add="+")
         self._win.configure(fg_color=_CONTENT_BG)
 
         self._win.update_idletasks()
@@ -614,16 +616,17 @@ class SettingsWindow:
         voice_names = self._voice_choices()
         self._voice_var = ctk.StringVar(
             value=self._config.get("tts_voice") or _DEFAULT_VOICE)
+        # Button first, right-packed, so the dropdown is what shrinks.
+        ctk.CTkButton(
+            voice_row, text="Open voices folder", command=self._open_voices_folder, width=130,
+            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER,
+            text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT, border_color=_CARD_BORDER, border_width=1,
+        ).pack(side="right", padx=(8, 0))
         self._voice_dropdown = ctk.CTkOptionMenu(
             voice_row, values=voice_names, variable=self._voice_var, **dd_opts,
         )
         self._voice_dropdown.pack(side="left", fill="x", expand=True)
         self._on_tts_engine_change(self._tts_engine_var.get())
-        ctk.CTkButton(
-            voice_row, text="Open voices folder", command=self._open_voices_folder, width=130,
-            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER,
-            text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT, border_color=_CARD_BORDER, border_width=1,
-        ).pack(side="left", padx=(8, 0))
         hint(voice_chat, "To add a voice, save a ~10 s recording of one speaker as "
                      "<name>.wav in the voices folder.")
 
@@ -645,20 +648,21 @@ class SettingsWindow:
         self._harness_cwd = self._config.get("harness_cwd")
         self._harness_folder_var = ctk.StringVar(
             value=str(Path(self._harness_cwd).expanduser()) if self._harness_cwd else str(Path.home()))
-        ctk.CTkEntry(
-            folder_row, textvariable=self._harness_folder_var, state="readonly",
-            fg_color=_INPUT_BG, border_color=_INPUT_BORDER, text_color=_DESC_TEXT,
-        ).pack(side="left", fill="x", expand=True)
-        self._browse_btn = ctk.CTkButton(
-            folder_row, text="Browse…", command=self._browse_harness_folder, width=75,
-            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
-        )
-        self._browse_btn.pack(side="left", padx=(6, 0))
+        # Buttons are packed first (right to left) so the entry is what shrinks.
         self._home_btn = ctk.CTkButton(
             folder_row, text="Use home", command=self._use_harness_home, width=75,
             fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
         )
-        self._home_btn.pack(side="left", padx=(6, 0))
+        self._home_btn.pack(side="right", padx=(6, 0))
+        self._browse_btn = ctk.CTkButton(
+            folder_row, text="Browse…", command=self._browse_harness_folder, width=75,
+            fg_color=_BTN_SEC_BG, hover_color=_BTN_SEC_HOVER, text_color=_BTN_SEC_TEXT, text_color_disabled=_DESC_TEXT,
+        )
+        self._browse_btn.pack(side="right", padx=(6, 0))
+        ctk.CTkEntry(
+            folder_row, textvariable=self._harness_folder_var, state="readonly",
+            fg_color=_INPUT_BG, border_color=_INPUT_BORDER, text_color=_DESC_TEXT,
+        ).pack(side="left", fill="x", expand=True)
 
         hint(claude, "Claude Code runs in this folder. Default: your home folder.")
 
@@ -699,11 +703,21 @@ class SettingsWindow:
             self._win.after_cancel(self._reflow_job)
         self._reflow_job = self._win.after(_REFLOW_MS, self._reflow)
 
+    def _on_win_destroy(self, event):
+        if event.widget is self._win and self._reflow_job is not None:
+            try:
+                self._win.after_cancel(self._reflow_job)
+            except Exception:
+                pass
+            self._reflow_job = None
+
     def _reflow(self):
         self._reflow_job = None
         if not self.is_open:
             return
-        width = self._win.winfo_width()
+        # winfo_width is physical px; CTk scales wraplength/width again.
+        scale = ctk.ScalingTracker.get_widget_scaling(self._win) or 1
+        width = self._win.winfo_width() / scale
         for lbl in self._wrap_labels:
             lbl.configure(wraplength=max(160, width - lbl._reflow_margin))
         self._tabs._segmented_button.configure(width=max(200, width - _TAB_MARGIN))
