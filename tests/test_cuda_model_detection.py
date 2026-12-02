@@ -136,17 +136,26 @@ def test_startup_onboarding_follows_cuda_snapshot(monkeypatch, downloaded):
     assert gui._start_engine.called is downloaded
 
 
-def test_model_badge_uses_each_models_own_device(monkeypatch):
-    """On a CUDA host whose saved device is NPU (Parakeet), Whisper cards
-    still look for the CUDA snapshot."""
+def _build(monkeypatch, config, nvidia=True):
+    """Build the model list with heavy imports forbidden; return seen devices."""
+    import importlib.util
     from debora_whisper.ui import settings as st
+
+    def boom(*a, **k):
+        raise AssertionError("native import on the UI thread")
+
     seen = {}
-    monkeypatch.setattr(de, "detect_devices", lambda: {"CPU", "NPU", "CUDA"})
+    smi = MagicMock(return_value=nvidia)
+    monkeypatch.setattr(de, "has_nvidia_gpu", smi)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a: object())
+    monkeypatch.setattr(de, "import_faster_whisper", boom)
+    monkeypatch.setattr(de, "detect_devices", boom)
+    from debora_whisper import device_queries
+    monkeypatch.setattr(device_queries, "openvino_core", boom)
     monkeypatch.setattr(de, "is_model_downloaded",
                         lambda key, dev=None: seen.setdefault(key, dev) or True)
     win = st.SettingsWindow.__new__(st.SettingsWindow)
-    win._config = {"device": "NPU", "device_priority": ["CUDA", "NPU", "GPU", "CPU"],
-                   "model_size": "parakeet"}
+    win._config = config
     win._model_rows_frame = MagicMock()
     win._model_rows_frame.winfo_children.return_value = []
     win._get_selected_lang_code = lambda: "en"
@@ -154,5 +163,46 @@ def test_model_badge_uses_each_models_own_device(monkeypatch):
     win._refresh_model_cards = lambda *a: None
     monkeypatch.setattr(st, "ctk", MagicMock())
     win._build_model_list()
+    win._build_model_list()  # language change: no second nvidia-smi
+    return seen, smi
+
+
+def test_model_badge_uses_each_models_own_device(monkeypatch):
+    """On a CUDA host whose saved device is NPU (Parakeet), Whisper cards
+    still look for the CUDA snapshot, without loading CUDA or OpenVINO."""
+    seen, smi = _build(monkeypatch, {
+        "device": "NPU", "device_priority": ["CUDA", "NPU", "GPU", "CPU"],
+        "model_size": "parakeet"})
     assert seen["turbo"] == "CUDA"
     assert seen["parakeet"] == "NPU"
+    assert smi.call_count == 1
+
+
+def test_model_badge_respects_priority_before_cuda(monkeypatch):
+    seen, _ = _build(monkeypatch, {
+        "device": "NPU", "device_priority": ["NPU", "CUDA", "CPU"],
+        "model_size": "turbo"})
+    assert seen["turbo"] == "NPU"
+
+
+def test_model_badge_without_nvidia(monkeypatch):
+    seen, _ = _build(monkeypatch, {
+        "device": "NPU", "device_priority": ["CUDA", "NPU", "CPU"],
+        "model_size": "turbo"}, nvidia=False)
+    assert seen["turbo"] == "NPU"
+
+
+def test_nvidia_smi_timeout_means_no_gpu(monkeypatch):
+    import subprocess
+    from debora_whisper import device_queries as dq
+    calls = []
+
+    def hang(args, **kw):
+        calls.append(kw)
+        raise subprocess.TimeoutExpired(args, kw.get("timeout"))
+
+    monkeypatch.setattr(dq, "nvidia_smi", lambda: "nvidia-smi")
+    monkeypatch.setattr(dq.subprocess, "check_output", hang)
+    assert de.has_nvidia_gpu() is False
+    assert de.has_nvidia_gpu(return_name=True) is None
+    assert calls and all(0 < c["timeout"] <= 10 for c in calls)

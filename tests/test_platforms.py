@@ -174,7 +174,7 @@ def test_has_nvidia_gpu_absolute_path(monkeypatch, tmp_path, return_name, result
         if return_name:
             args += ["--query-gpu=name", "--format=csv,noheader"]
         check.assert_called_once_with(args, stderr=subprocess.DEVNULL,
-                                      creationflags=processes.NO_WINDOW, timeout=None)
+                                      creationflags=processes.NO_WINDOW, timeout=5)
 
 
 @pytest.mark.parametrize("result", ["success", "missing", "failure"])

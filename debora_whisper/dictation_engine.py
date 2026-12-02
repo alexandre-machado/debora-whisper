@@ -591,7 +591,8 @@ def has_nvidia_gpu(return_name: bool = False):
     If return_name is True, returns the GPU name string or None if not found."""
     try:
         from debora_whisper.device_queries import nvidia_output
-        output = nvidia_output("name" if return_name else None)
+        # A hung driver must not freeze the UI thread: timeout means "no GPU".
+        output = nvidia_output("name" if return_name else None, timeout=5)
         return output if return_name else output is not None
     except Exception:
         return None if return_name else False
@@ -660,6 +661,26 @@ def select_device(config: dict, available: set, exclude=()) -> str | None:
                 and device_supports_model(device, config["model_size"])):
             return device
     return None
+
+
+def cuda_likely_available(config: dict) -> bool:
+    """Cheap CUDA check for UI badges: no DLL loads, no OpenVINO."""
+    import importlib.util
+    if config.get("device") == "CUDA":
+        return True
+    return importlib.util.find_spec("faster_whisper") is not None and has_nvidia_gpu()
+
+
+def badge_device(config: dict, model_key: str, cuda_available: bool):
+    """Device a model would load on, mirroring select_device's priority order
+    without querying OpenVINO: the saved device stands in for NPU/GPU/CPU."""
+    saved = config.get("device")
+    for device in config.get("device_priority", ()):
+        if device == saved:
+            return saved
+        if device == "CUDA" and cuda_available and device_supports_model(device, model_key):
+            return "CUDA"
+    return saved
 
 
 def apply_device_priority(config: dict):
