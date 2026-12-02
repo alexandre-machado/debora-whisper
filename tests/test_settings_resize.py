@@ -182,6 +182,9 @@ def test_ctrl_shift_tab_steps_back_in_real_window(window):
     w.update()
     w.focus_force()
     w.update()
+    focused = w.focus_get()
+    if focused is None or focused.winfo_toplevel() is not w.winfo_toplevel():
+        pytest.skip("window cannot take keyboard focus (non-interactive session)")
     w.event_generate("<Tab>", state=_CONTROL | _SHIFT)
     w.update()
     assert window._tabs.get() == "Dictation"
