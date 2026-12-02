@@ -732,15 +732,18 @@ class SettingsWindow:
             self._tabs.set(names[i % len(names)])
             return "break"
 
-        def step(delta):
-            return go(names.index(self._tabs.get()) + delta)
+        def cycle(event):
+            # Direction comes from the Shift state bit, so it is right whichever
+            # binding Tk dispatches (Control-Tab vs Control-Shift-Tab).
+            back = bool(getattr(event, "state", 0) & 0x0001)
+            return go(names.index(self._tabs.get()) + (-1 if back else 1))
 
         for i in range(len(names)):
             self._win.bind(f"<Control-Key-{i + 1}>", lambda e, i=i: go(i))
-        self._win.bind("<Control-Tab>", lambda e: step(1))
-        self._win.bind("<Control-Shift-Tab>", lambda e: step(-1))
+        self._win.bind("<Control-Tab>", cycle)
+        self._win.bind("<Control-Shift-Tab>", cycle)
         try:  # X11 keysym; Tk on Windows (Python 3.10) rejects it
-            self._win.bind("<Control-ISO_Left_Tab>", lambda e: step(-1))
+            self._win.bind("<Control-ISO_Left_Tab>", cycle)
         except tk.TclError:
             pass
 

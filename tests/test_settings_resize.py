@@ -138,6 +138,13 @@ class _FakeWin:
         self.bound[seq] = fn
 
 
+_SHIFT, _CONTROL = 0x0001, 0x0004
+
+
+def _ev(state):
+    return type("E", (), {"state": state})()
+
+
 def test_tab_keys_survive_missing_iso_left_tab_keysym():
     # Tk on Windows / Python 3.10 has no ISO_Left_Tab keysym.
     fake = type("W", (), {})()
@@ -146,21 +153,38 @@ def test_tab_keys_survive_missing_iso_left_tab_keysym():
     st.SettingsWindow._bind_tab_keys(fake, ["A", "B", "C"])
     b = fake._win.bound
     assert "<Control-ISO_Left_Tab>" not in b
-    assert b["<Control-Tab>"](None) == "break"
+    assert b["<Control-Tab>"](_ev(_CONTROL)) == "break"
     assert fake._tabs.current == "B"
-    assert b["<Control-Shift-Tab>"](None) == "break"
-    assert b["<Control-Shift-Tab>"](None) == "break"
-    assert fake._tabs.current == "C"  # wrapped backwards from A
+
+
+def test_tab_direction_follows_the_shift_state_bit():
+    fake = type("W", (), {})()
+    fake._win = _FakeWin(reject=set())
+    fake._tabs = _FakeTabs()
+    st.SettingsWindow._bind_tab_keys(fake, ["A", "B", "C"])
+    b = fake._win.bound
+    # Whichever binding Tk picks, Shift means previous tab.
+    for seq in ("<Control-Tab>", "<Control-Shift-Tab>", "<Control-ISO_Left_Tab>"):
+        fake._tabs.current = "B"
+        b[seq](_ev(_CONTROL | _SHIFT))
+        assert fake._tabs.current == "A", seq
+        fake._tabs.current = "B"
+        b[seq](_ev(_CONTROL))
+        assert fake._tabs.current == "C", seq
+    fake._tabs.current = "A"
+    b["<Control-Tab>"](_ev(_CONTROL | _SHIFT))
+    assert fake._tabs.current == "C"  # wrapped backwards
 
 
 def test_ctrl_shift_tab_steps_back_in_real_window(window):
     w = window._win
     window._tabs.set("Model")
+    w.update()
     w.focus_force()
     w.update()
-    w.event_generate("<Control-Shift-Tab>")
+    w.event_generate("<Tab>", state=_CONTROL | _SHIFT)
     w.update()
     assert window._tabs.get() == "Dictation"
-    w.event_generate("<Control-Tab>")
+    w.event_generate("<Tab>", state=_CONTROL)
     w.update()
     assert window._tabs.get() == "Model"
