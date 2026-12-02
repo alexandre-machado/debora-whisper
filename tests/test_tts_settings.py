@@ -395,7 +395,7 @@ def test_apply_reconciles_managed_tts_in_dictation(
             key for key in de.MODEL_REGISTRY if key != gui._config["model_size"])
     onboarding = MagicMock()
     gui._root = MagicMock()
-    monkeypatch.setitem(gui._on_settings_apply.__globals__, "is_model_downloaded", lambda _: False)
+    monkeypatch.setitem(gui._on_settings_apply.__globals__, "is_model_downloaded", lambda *_a: False)
     monkeypatch.setitem(gui._on_settings_apply.__globals__, "OnboardingWindow", onboarding)
     for name, method in zip(("start_background", "_warm_up_voice_chat"), engine_startup):
         monkeypatch.setattr(de.DictationApp, name, method)
